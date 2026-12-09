@@ -56,6 +56,8 @@
 #define HISTERESE_C        1
 #define DEBOUNCE_US        200000LL
 #define CONSOLE_UART       UART_NUM_2    /* UART_NUM_0 = cabo USB do ESP32  */
+#define OLED_ENDERECO      0x3C          /* SSD1306 128x64 (alguns: 0x3D)   */
+#define OLED_GIRAR_180     0             /* 1 se a imagem ficar de ponta-cabeça */
 
 /* -------------------------------------------------------------- Tipos ---- */
 typedef enum {
@@ -111,5 +113,10 @@ clima_t   vm_clima(void);
 
 void      vm_mostrar(int sel, int credito, vm_estado_t estado);
 void      vm_valor(const char *texto, int centavos);     /* imprime "texto R$ x,yy" */
+
+/* Display OLED (oled.c) */
+void      vm_oled_init(void);                            /* I2C + SSD1306 + task_oled */
+void      vm_tela(int sel, int credito, vm_estado_t estado); /* atualiza o que a tela mostra */
+void      vm_aviso(const char *fmt, ...);                /* aviso de ~2,5 s (até 2 linhas, '\n') */
 
 #endif

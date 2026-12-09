@@ -379,6 +379,8 @@ void vm_init(void)
     gpio_isr_handler_add(BT1_GPIO, isr_botao, (void *)0);
     gpio_isr_handler_add(BT2_GPIO, isr_botao, (void *)1);
 
+    vm_oled_init();
+
     xTaskCreate(task_entradas, "task_entradas", 3072, NULL, 3, NULL);
     xTaskCreate(task_clima,    "task_clima",    3072, NULL, 2, NULL);
     xTaskCreate(task_sinal,    "task_sinal",    2048, NULL, 2, NULL);
