@@ -25,12 +25,17 @@
 #define ALTURA          64
 #define TEMPO_AVISO_MS  2500          /* quanto tempo um aviso fica na tela */
 #define PERIODO_MS      300           /* atualização mínima (clima, avisos) */
+#define GRADE_Y         12            /* grade 3x3: topo                    */
+#define GRADE_W         21            /* largura de cada célula             */
+#define GRADE_H         14            /* altura de cada célula              */
+#define PAINEL_X        68            /* início do painel de informações    */
 
 typedef struct {
     int         sel;
     int         credito;
     vm_estado_t estado;
     char        aviso[48];            /* até 2 linhas separadas por '\n'   */
+    int         progresso;            /* barra da mola: 0 a 100 %          */
     TickType_t  aviso_ate;
 } tela_t;
 
@@ -149,30 +154,47 @@ static void desenhar(const tela_t *t)
         if (l2) { fb_centro(20, t->aviso, 1); fb_centro(34, l2 + 1, 1); }
         else    fb_centro(27, t->aviso, 1);
     } else if (t->estado == ST_LIBERANDO) {
-        fb_centro(16, "LIBERANDO", 2);
-        fb_centro(38, "aguarde...", 1);
+        /* Barra de carregamento: moldura de 120x10 e preenchimento proporcional */
+        int pct = t->progresso < 0 ? 0 : t->progresso > 100 ? 100 : t->progresso;
+        fb_centro(13, "LIBERANDO", 2);
+        fb_moldura(4, 32, 120, 10);
+        fb_caixa(6, 34, 116 * pct / 100, 6, true);
+        snprintf(s, sizeof(s), "Mola girando %d%%", pct);
+        fb_centro(45, s, 1);
     } else if (t->estado == ST_RETIRADA) {
         fb_centro(16, "RETIRE", 2);
         fb_centro(38, "o seu produto", 1);
     } else {
-        /* Preço grande à esquerda, estoque à direita */
-        snprintf(s, sizeof(s), "R$%d,%02d", p.preco / 100, p.preco % 100);
-        fb_texto(0, 14, s, 2, false);
+        /* Grade 3x3 à esquerda: produto selecionado invertido, esgotado riscado */
+        for (int k = 0; k < NUM_PRODUTOS; k++) {
+            char kc[3];
+            int x = (k % COLUNAS) * GRADE_W, y = GRADE_Y + (k / COLUNAS) * GRADE_H;
+            bool marcado = k == t->sel;
+            vm_codigo(k, kc);
+            fb_moldura(x, y, GRADE_W + 1, GRADE_H + 1);
+            if (marcado) fb_caixa(x + 1, y + 1, GRADE_W - 1, GRADE_H - 1, true);
+            fb_texto(x + (GRADE_W - 11) / 2 + 1, y + 4, kc, 1, marcado);
+            if (vm_produto(k).estoque == 0)                      /* risco = esgotado */
+                for (int d = 3; d < GRADE_W - 2; d++) fb_pixel(x + d, y + 7, !marcado);
+        }
+
+        /* Painel à direita: dados do produto selecionado */
+        snprintf(s, sizeof(s), "R$ %d,%02d", p.preco / 100, p.preco % 100);
+        fb_texto(PAINEL_X, 12, s, 1, false);
         if (p.estoque == 0) {
-            fb_texto(92, 18, "ESGOT", 1, false);
+            fb_texto(PAINEL_X, 21, "ESGOTADO", 1, false);
         } else {
-            fb_texto(98, 14, "est.", 1, false);
-            snprintf(s, sizeof(s), "%d/%d", p.estoque, ESTOQUE_MAX);
-            fb_texto(98, 23, s, 1, false);
+            snprintf(s, sizeof(s), "Est %d/%d", p.estoque, ESTOQUE_MAX);
+            fb_texto(PAINEL_X, 21, s, 1, false);
         }
         if (manut) {
-            fb_texto(0, 34, "BT1: repoe 1 un.", 1, false);
-            fb_texto(0, 44, "BT2: preco +0,50", 1, false);
+            fb_texto(PAINEL_X, 33, "BT1 +1 un", 1, false);
+            fb_texto(PAINEL_X, 42, "BT2 +0,50", 1, false);
         } else {
-            snprintf(s, sizeof(s), "Credito R$ %d,%02d", t->credito / 100, t->credito % 100);
-            fb_texto(0, 34, s, 1, false);
+            snprintf(s, sizeof(s), "Cred %d,%02d", t->credito / 100, t->credito % 100);
+            fb_texto(PAINEL_X, 33, s, 1, false);
             bool pode = t->credito >= p.preco && p.estoque > 0;
-            fb_texto(0, 44, pode ? "BT2: comprar" : "BT1: moeda R$ 1,00", 1, false);
+            fb_texto(PAINEL_X, 42, pode ? "BT2:compra" : "BT1:moeda", 1, false);
         }
     }
 
@@ -253,6 +275,7 @@ void vm_tela(int sel, int credito, vm_estado_t estado)
 {
     portENTER_CRITICAL(&lock_tela);
     bool mudou = tela.sel != sel || tela.credito != credito || tela.estado != estado;
+    if (estado == ST_LIBERANDO && tela.estado != ST_LIBERANDO) tela.progresso = 0;  /* barra começa vazia */
     tela.sel = sel;
     tela.credito = credito;
     tela.estado = estado;
@@ -273,4 +296,13 @@ void vm_aviso(const char *fmt, ...)
     tela.aviso_ate = xTaskGetTickCount() + pdMS_TO_TICKS(TEMPO_AVISO_MS);
     portEXIT_CRITICAL(&lock_tela);
     if (task_oled_handle) xTaskNotifyGive(task_oled_handle);
+}
+
+void vm_progresso(int pct)
+{
+    portENTER_CRITICAL(&lock_tela);
+    bool mudou = tela.progresso != pct;
+    tela.progresso = pct;
+    portEXIT_CRITICAL(&lock_tela);
+    if (mudou && task_oled_handle) xTaskNotifyGive(task_oled_handle);
 }

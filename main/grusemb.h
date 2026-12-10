@@ -48,7 +48,7 @@
 #define PRECO_PASSO        50
 #define ESTOQUE_MAX        10
 #define TEMPO_CREDITO_MS   30000         /* devolve o crédito sem uso       */
-#define TEMPO_MOTOR_MS     1500          /* giro da espiral                 */
+#define TEMPO_MOTOR_MS     3000          /* giro da mola (barra no OLED)    */
 #define TEMPO_RETIRADA_MS  5000          /* porta aberta para retirar       */
 #define DUTY_MOTOR         80            /* % do PWM no MOSFET              */
 #define PWM_FREQ_HZ        200           /* PC817 é lento: PWM baixo        */
@@ -58,6 +58,9 @@
 #define CONSOLE_UART       UART_NUM_2    /* UART_NUM_0 = cabo USB do ESP32  */
 #define OLED_ENDERECO      0x3C          /* SSD1306 128x64 (alguns: 0x3D)   */
 #define OLED_GIRAR_180     0             /* 1 se a imagem ficar de ponta-cabeça */
+#define BUZZER_PASSIVO     0             /* 1 = buzzer passivo: toca as notas
+                                            com PWM (melodias). 0 = buzzer
+                                            ativo: só liga/desliga (ritmos) */
 
 /* -------------------------------------------------------------- Tipos ---- */
 typedef enum {
@@ -80,7 +83,23 @@ typedef struct {
     int valor;
 } vm_evento_t;
 
-typedef enum { SOM_TECLA, SOM_MOEDA, SOM_VENDA, SOM_ERRO } vm_som_t;
+typedef enum {
+    SOM_INICIO,          /* máquina ligada (escala subindo)     */
+    SOM_TECLA,           /* clique curto                        */
+    SOM_SELECAO,         /* tique ao girar o potenciômetro      */
+    SOM_MOEDA,           /* "plim" de moeda                     */
+    SOM_VENDA,           /* melodia de compra concluída         */
+    SOM_RETIRADA,        /* "ding-dong": porta fechou           */
+    SOM_DEVOLUCAO,       /* escala descendo: crédito devolvido  */
+    SOM_MANUTENCAO,      /* dois bipes longos: entrou/saiu      */
+    SOM_ERRO,            /* três bipes graves                   */
+    NUM_SONS
+} vm_som_t;
+
+typedef struct {
+    uint16_t freq;       /* Hz (0 = pausa)                      */
+    uint16_t ms;         /* duração da nota                     */
+} nota_t;
 
 typedef struct {
     char     nome[16];
@@ -118,5 +137,6 @@ void      vm_valor(const char *texto, int centavos);     /* imprime "texto R$ x,
 void      vm_oled_init(void);                            /* I2C + SSD1306 + task_oled */
 void      vm_tela(int sel, int credito, vm_estado_t estado); /* atualiza o que a tela mostra */
 void      vm_aviso(const char *fmt, ...);                /* aviso de ~2,5 s (até 2 linhas, '\n') */
+void      vm_progresso(int pct);                         /* barra de carregamento (0 a 100 %) */
 
 #endif

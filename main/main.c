@@ -29,13 +29,17 @@ void app_main(void)
         /* Eventos válidos em qualquer estado */
         if (chegou && ev.tipo == EV_SELECAO) {
             sel = ev.valor;
+            vm_som(SOM_SELECAO);
             vm_mostrar(sel, credito, estado);
         }
         if (chegou && ev.tipo == EV_MODO) {
+            if ((ev.valor != 0) != (estado == ST_MANUTENCAO))
+                vm_som(SOM_MANUTENCAO);                       /* só quando muda de modo */
             if (ev.valor) {
                 if (credito > 0) {
                     vm_valor(">> Credito devolvido:", credito); printf("\n");
                     vm_aviso("Credito devolvido\nR$ %d,%02d", credito / 100, credito % 100);
+                    vm_som(SOM_DEVOLUCAO);
                 }
                 credito = 0;
                 estado = ST_MANUTENCAO;
@@ -86,6 +90,7 @@ void app_main(void)
                     vm_valor("\n>> Tempo esgotado. Credito devolvido:", credito);
                     printf("\n");
                     vm_aviso("Tempo esgotado\nDevolvido R$ %d,%02d", credito / 100, credito % 100);
+                    vm_som(SOM_DEVOLUCAO);
                     credito = 0;
                     estado = ST_AGUARDANDO;
                 }
@@ -117,6 +122,7 @@ void app_main(void)
                     vm_aviso("Aguarde a retirada\ndo produto");
                 } else if (xTaskGetTickCount() - inicio_retirada >= pdMS_TO_TICKS(TEMPO_RETIRADA_MS)) {
                     printf(">> Produto retirado. Porta fechada.\n");
+                    vm_som(SOM_RETIRADA);
                     printf(">> Obrigado! Aguardando nova compra.\n");
                     estado = ST_AGUARDANDO;
                     vm_mostrar(sel, credito, estado);

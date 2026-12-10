@@ -102,6 +102,29 @@ static void configurar_pwm(void)
         .hpoint = 0
     };
     ledc_channel_config(&canal);
+
+#if BUZZER_PASSIVO
+    /* Buzzer passivo: segundo temporizador/canal do LEDC, frequência = nota */
+    ledc_timer_config_t timer_buz = {
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .timer_num = LEDC_TIMER_1,
+        .duty_resolution = LEDC_TIMER_10_BIT,
+        .freq_hz = 1000,
+        .clk_cfg = LEDC_AUTO_CLK
+    };
+    ledc_timer_config(&timer_buz);
+
+    ledc_channel_config_t canal_buz = {
+        .gpio_num = BUZ_GPIO,
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .channel = LEDC_CHANNEL_1,
+        .timer_sel = LEDC_TIMER_1,
+        .intr_type = LEDC_INTR_DISABLE,
+        .duty = 0,
+        .hpoint = 0
+    };
+    ledc_channel_config(&canal_buz);
+#endif
 }
 
 static void configurar_adc(void)
@@ -255,32 +278,57 @@ static void task_clima(void *arg)
     }
 }
 
-/* LEDs e buzzer: sons chegam por fila, LEDs seguem o estado da máquina */
-static void bipe(int n, int on_ms, int off_ms)
+/* ================================================================= Sons
+ * Notas (Hz): C5 523, D5 587, E5 659, G5 784, A5 880, B5 988, C6 1047,
+ *             E6 1319, G6 1568. Cada melodia termina com {0, 0}.        */
+static const nota_t SOM_INICIO_N[]     = {{523,90},{659,90},{784,90},{1047,220},{0,0}};
+static const nota_t SOM_TECLA_N[]      = {{1568,25},{0,0}};
+static const nota_t SOM_SELECAO_N[]    = {{2093,8},{0,0}};
+static const nota_t SOM_MOEDA_N[]      = {{988,70},{1319,260},{0,0}};
+static const nota_t SOM_VENDA_N[]      = {{784,110},{1047,110},{1319,110},{1568,300},{0,0}};
+static const nota_t SOM_RETIRADA_N[]   = {{1319,250},{1047,400},{0,0}};
+static const nota_t SOM_DEVOLUCAO_N[]  = {{1047,300},{0,60},{784,120},{523,120},{0,0}};
+static const nota_t SOM_MANUTENCAO_N[] = {{880,350},{0,120},{880,350},{0,0}};
+static const nota_t SOM_ERRO_N[]       = {{220,90},{0,50},{220,90},{0,50},{220,90},{0,0}};
+
+static const nota_t *const MELODIAS[NUM_SONS] = {
+    [SOM_INICIO] = SOM_INICIO_N,     [SOM_TECLA] = SOM_TECLA_N,
+    [SOM_SELECAO] = SOM_SELECAO_N,   [SOM_MOEDA] = SOM_MOEDA_N,
+    [SOM_VENDA] = SOM_VENDA_N,       [SOM_RETIRADA] = SOM_RETIRADA_N,
+    [SOM_DEVOLUCAO] = SOM_DEVOLUCAO_N, [SOM_MANUTENCAO] = SOM_MANUTENCAO_N,
+    [SOM_ERRO] = SOM_ERRO_N,
+};
+
+static void buzzer(uint16_t freq)
 {
-    for (int i = 0; i < n; i++) {
-        gpio_set_level(BUZ_GPIO, 1);
-        vTaskDelay(pdMS_TO_TICKS(on_ms));
-        gpio_set_level(BUZ_GPIO, 0);
-        vTaskDelay(pdMS_TO_TICKS(off_ms));
+#if BUZZER_PASSIVO
+    if (freq) ledc_set_freq(LEDC_LOW_SPEED_MODE, LEDC_TIMER_1, freq);
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, freq ? 512 : 0);   /* 50 % */
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1);
+#else
+    gpio_set_level(BUZ_GPIO, freq ? 1 : 0);   /* buzzer ativo: só o ritmo */
+#endif
+}
+
+static void tocar(vm_som_t som)
+{
+    for (const nota_t *n = MELODIAS[som]; n->ms; n++) {
+        buzzer(n->freq);
+        vTaskDelay(pdMS_TO_TICKS(n->ms));
+        buzzer(0);
+        if (n->freq) vTaskDelay(pdMS_TO_TICKS(20));   /* separa as notas */
     }
 }
 
+/* LEDs e buzzer: sons chegam por fila, LEDs seguem o estado da máquina */
 static void task_sinal(void *arg)
 {
     vm_som_t som;
     bool pisca = false;
     while (1) {
         if (xQueueReceive(fila_som, &som, pdMS_TO_TICKS(250)) == pdTRUE) {
-            switch (som) {
-                case SOM_TECLA: bipe(1, 30, 0);   break;
-                case SOM_MOEDA: bipe(1, 80, 0);   break;
-                case SOM_VENDA: bipe(2, 100, 80); break;
-                case SOM_ERRO:
-                    led(LED_VERMELHO_GPIO, true);
-                    bipe(3, 60, 60);
-                    break;
-            }
+            if (som == SOM_ERRO) led(LED_VERMELHO_GPIO, true);   /* pisca o vermelho */
+            if (som < NUM_SONS) tocar(som);
         }
         pisca = !pisca;
         vm_estado_t e = estado_leds;
@@ -385,6 +433,7 @@ void vm_init(void)
     xTaskCreate(task_clima,    "task_clima",    3072, NULL, 2, NULL);
     xTaskCreate(task_sinal,    "task_sinal",    2048, NULL, 2, NULL);
     xTaskCreate(task_console,  "task_console",  3072, NULL, 1, NULL);
+    vm_som(SOM_INICIO);
 
     printf("\n============================================\n"
            "     MAQUINA DE VENDAS - GRUSEMB (ESP32)\n"
@@ -461,14 +510,19 @@ void vm_codigo(int i, char cod[3])
 
 void vm_liberar_produto(void)
 {
-    for (int d = 0; d <= DUTY_MOTOR; d += 10) {          /* partida suave */
-        ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, d * 1023 / 100);
+    /* Gira a mola pelo tempo TEMPO_MOTOR_MS e atualiza a barra do OLED a cada
+     * 50 ms. Nos primeiros 300 ms o PWM sobe aos poucos (partida suave). */
+    const int passo_ms = 50, rampa_ms = 300;
+    for (int t = 0; t < TEMPO_MOTOR_MS; t += passo_ms) {
+        int duty = t < rampa_ms ? DUTY_MOTOR * t / rampa_ms : DUTY_MOTOR;
+        ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, duty * 1023 / 100);
         ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
-        vTaskDelay(pdMS_TO_TICKS(30));
+        vm_progresso(t * 100 / TEMPO_MOTOR_MS);
+        vTaskDelay(pdMS_TO_TICKS(passo_ms));
     }
-    vTaskDelay(pdMS_TO_TICKS(TEMPO_MOTOR_MS));
     ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 0);
     ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+    vm_progresso(100);
 }
 
 void vm_leds(vm_estado_t estado) { estado_leds = estado; }
