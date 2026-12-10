@@ -2,66 +2,67 @@
  * main.c - MachineVending_GRUSEMB
  * Máquina de estados da máquina de vendas (ESP-IDF + FreeRTOS)
  *
- *   ST_AGUARDANDO --BT1--> ST_CREDITO --BT2--> ST_LIBERANDO --> ST_RETIRADA
- *         ^                    |                                    |
- *         +--- 30 s sem uso ---+------------- 5 s (porta fecha) ----+
- *   SW2 ligada (qualquer estado) -> ST_MANUTENCAO
+ *   AGUARDANDO --BT1--> CREDITO --BT2--> LIBERANDO --> RETIRADA --5 s--> AGUARDANDO
+ *   CREDITO --30 s sem uso--> AGUARDANDO (devolve o crédito)
+ *   SW2 ligada -> MANUTENCAO (BT1 repõe 1 unidade, BT2 aumenta o preço)
  * ========================================================================== */
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "grusemb.h"
 
+#define AGORA_MS()  (xTaskGetTickCount() * portTICK_PERIOD_MS)
+
 void app_main(void)
 {
     vm_estado_t estado = ST_AGUARDANDO;
     vm_evento_t ev;
     int sel = 0, credito = 0;
-    TickType_t ultimo_uso = xTaskGetTickCount();
-    TickType_t inicio_retirada = 0;
+    uint32_t ultimo_uso = 0, inicio_retirada = 0, ultimo_clima = 0;
 
     vm_init();
+    vm_msg("Insira uma moeda");
 
     while (1) {
-        bool chegou = vm_ler_evento(&ev, estado == ST_LIBERANDO ? 0 : estado == ST_RETIRADA ? 100 : 500);
-        if (chegou) ultimo_uso = xTaskGetTickCount();
+        bool chegou = vm_ler_evento(&ev, 200);
+        if (chegou) ultimo_uso = AGORA_MS();
 
-        /* Eventos válidos em qualquer estado */
+        /* Temperatura e refrigeração a cada 2 s */
+        if (AGORA_MS() - ultimo_clima > 2000) {
+            vm_clima();
+            ultimo_clima = AGORA_MS();
+        }
+
+        /* Potenciômetro e chave SW2 valem em qualquer estado */
         if (chegou && ev.tipo == EV_SELECAO) {
             sel = ev.valor;
-            vm_som(SOM_SELECAO);
-            vm_mostrar(sel, credito, estado);
+            printf("[%c%d] %s  R$ %d,%02d  estoque %d\n", 'A' + sel / 3, sel % 3 + 1,
+                   produtos[sel].nome, produtos[sel].preco / 100, produtos[sel].preco % 100,
+                   produtos[sel].estoque);
         }
         if (chegou && ev.tipo == EV_MODO) {
-            if ((ev.valor != 0) != (estado == ST_MANUTENCAO))
-                vm_som(SOM_MANUTENCAO);                       /* só quando muda de modo */
-            if (ev.valor) {
-                if (credito > 0) {
-                    vm_valor(">> Credito devolvido:", credito); printf("\n");
-                    vm_aviso("Credito devolvido\nR$ %d,%02d", credito / 100, credito % 100);
-                    vm_som(SOM_DEVOLUCAO);
-                }
+            if (ev.valor && estado != ST_MANUTENCAO) {
+                if (credito > 0) vm_msg("Credito devolvido: R$ %d,%02d", credito / 100, credito % 100);
+                else vm_msg("MODO MANUTENCAO");
                 credito = 0;
                 estado = ST_MANUTENCAO;
-                printf("\n=== MODO MANUTENCAO ===\n");
-            } else {
+                vm_som(SOM_MANUTENCAO);
+            } else if (!ev.valor && estado == ST_MANUTENCAO) {
+                vm_msg("MODO VENDA");
                 estado = ST_AGUARDANDO;
-                printf("\n=== MODO VENDA ===\n");
+                vm_som(SOM_MANUTENCAO);
             }
-            vm_mostrar(sel, credito, estado);
         }
 
-        /* Máquina de estados */
         switch (estado) {
             case ST_AGUARDANDO:
                 if (chegou && ev.tipo == EV_BT1) {
                     credito += VALOR_MOEDA;
+                    vm_msg("Credito: R$ %d,%02d", credito / 100, credito % 100);
                     vm_som(SOM_MOEDA);
                     estado = ST_CREDITO;
-                    vm_mostrar(sel, credito, estado);
                 } else if (chegou && ev.tipo == EV_BT2) {
-                    printf(">> Insira uma moeda (BT1) antes de comprar.\n");
-                    vm_aviso("Insira uma moeda\n(BT1) antes");
+                    vm_msg("Insira uma moeda antes");
                     vm_som(SOM_ERRO);
                 }
                 break;
@@ -69,83 +70,71 @@ void app_main(void)
             case ST_CREDITO:
                 if (chegou && ev.tipo == EV_BT1) {
                     credito += VALOR_MOEDA;
+                    vm_msg("Credito: R$ %d,%02d", credito / 100, credito % 100);
                     vm_som(SOM_MOEDA);
-                    vm_mostrar(sel, credito, estado);
                 } else if (chegou && ev.tipo == EV_BT2) {
-                    produto_t p = vm_produto(sel);
+                    produto_t p = produtos[sel];
                     if (p.estoque == 0) {
-                        printf(">> Produto esgotado. Escolha outro.\n");
-                        vm_aviso("Produto esgotado\nEscolha outro");
+                        vm_msg("Produto esgotado");
                         vm_som(SOM_ERRO);
                     } else if (credito < p.preco) {
-                        int falta = p.preco - credito;
-                        vm_valor(">> Credito insuficiente. Faltam", falta);
-                        printf("\n");
-                        vm_aviso("Credito insuficiente\nFaltam R$ %d,%02d", falta / 100, falta % 100);
+                        vm_msg("Faltam R$ %d,%02d", (p.preco - credito) / 100, (p.preco - credito) % 100);
                         vm_som(SOM_ERRO);
                     } else {
                         estado = ST_LIBERANDO;
                     }
-                } else if (xTaskGetTickCount() - ultimo_uso > pdMS_TO_TICKS(TEMPO_CREDITO_MS)) {
-                    vm_valor("\n>> Tempo esgotado. Credito devolvido:", credito);
-                    printf("\n");
-                    vm_aviso("Tempo esgotado\nDevolvido R$ %d,%02d", credito / 100, credito % 100);
+                } else if (AGORA_MS() - ultimo_uso > TEMPO_CREDITO_MS) {
+                    vm_msg("Tempo esgotado. Devolvido R$ %d,%02d", credito / 100, credito % 100);
                     vm_som(SOM_DEVOLUCAO);
                     credito = 0;
                     estado = ST_AGUARDANDO;
                 }
                 break;
 
-            case ST_LIBERANDO: {
-                produto_t p = vm_produto(sel);
+            case ST_LIBERANDO:
                 vm_leds(estado);
-                vm_tela(sel, credito, estado);              /* mostra "LIBERANDO" */
-                printf(">> Liberando %s: motor girando a espiral...\n", p.nome);
-                vm_liberar_produto();
-                vm_vender(sel);
-                credito -= p.preco;
-                if (credito > 0) {
-                    vm_valor(">> Retire seu troco:", credito); printf("\n");
-                    vm_aviso("Retire seu troco\nR$ %d,%02d", credito / 100, credito % 100);
-                }
+                vm_msg("Liberando %s", produtos[sel].nome);
+                vm_liberar_produto(sel, credito);
+                produtos[sel].estoque--;
+                vm_salvar();
+                credito -= produtos[sel].preco;
+                if (credito > 0) vm_msg("Porta aberta. Troco: R$ %d,%02d", credito / 100, credito % 100);
+                else vm_msg("Porta aberta. Retire o produto");
                 credito = 0;
                 vm_som(SOM_VENDA);
-                printf(">> Porta aberta: aguardando retirada do produto...\n");
-                inicio_retirada = xTaskGetTickCount();
+                inicio_retirada = AGORA_MS();
                 estado = ST_RETIRADA;
                 break;
-            }
 
             case ST_RETIRADA:
-                if (chegou && (ev.tipo == EV_BT1 || ev.tipo == EV_BT2)) {
-                    printf(">> Aguarde a retirada do produto.\n");
-                    vm_aviso("Aguarde a retirada\ndo produto");
-                } else if (xTaskGetTickCount() - inicio_retirada >= pdMS_TO_TICKS(TEMPO_RETIRADA_MS)) {
-                    printf(">> Produto retirado. Porta fechada.\n");
+                if (AGORA_MS() - inicio_retirada > TEMPO_RETIRADA_MS) {
+                    vm_msg("Porta fechada. Obrigado!");
                     vm_som(SOM_RETIRADA);
-                    printf(">> Obrigado! Aguardando nova compra.\n");
                     estado = ST_AGUARDANDO;
-                    vm_mostrar(sel, credito, estado);
                 }
                 break;
 
             case ST_MANUTENCAO:
                 if (chegou && ev.tipo == EV_BT1) {
-                    if (vm_repor(sel, 1)) {
+                    if (produtos[sel].estoque < ESTOQUE_MAX) {
+                        produtos[sel].estoque++;
+                        vm_salvar();
+                        vm_msg("Estoque: %d", produtos[sel].estoque);
                         vm_som(SOM_TECLA);
                     } else {
-                        vm_aviso("Estoque cheio\n(maximo %d)", ESTOQUE_MAX);
+                        vm_msg("Estoque cheio");
                         vm_som(SOM_ERRO);
                     }
-                    vm_mostrar(sel, credito, estado);
                 } else if (chegou && ev.tipo == EV_BT2) {
-                    int preco = vm_produto(sel).preco + PRECO_PASSO;
-                    vm_definir_preco(sel, preco > PRECO_MAX ? PRECO_MIN : preco);
+                    produtos[sel].preco += PRECO_PASSO;
+                    if (produtos[sel].preco > PRECO_MAX) produtos[sel].preco = PRECO_MIN;
+                    vm_salvar();
+                    vm_msg("Novo preco: R$ %d,%02d", produtos[sel].preco / 100, produtos[sel].preco % 100);
                     vm_som(SOM_TECLA);
-                    vm_mostrar(sel, credito, estado);
                 }
                 break;
         }
+
         vm_leds(estado);
         vm_tela(sel, credito, estado);
     }
