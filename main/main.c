@@ -21,15 +21,17 @@ void app_main(void)
     uint32_t ultimo_uso = 0, inicio_retirada = 0, ultimo_clima = 0;
 
     vm_init();
+    vm_rede_init();
     vm_msg("Insira uma moeda");
 
     while (1) {
         bool chegou = vm_ler_evento(&ev, 200);
         if (chegou) ultimo_uso = AGORA_MS();
 
-        /* Temperatura e refrigeração a cada 2 s */
+        /* Temperatura e refrigeração a cada 2 s, e envio do estado ao Node-RED */
         if (AGORA_MS() - ultimo_clima > 2000) {
             vm_clima();
+            vm_publicar_status(sel, credito, estado);
             ultimo_clima = AGORA_MS();
         }
 
@@ -97,6 +99,7 @@ void app_main(void)
                 vm_liberar_produto(sel, credito);
                 produtos[sel].estoque--;
                 vm_salvar();
+                vm_publicar_venda(sel);
                 credito -= produtos[sel].preco;
                 if (credito > 0) vm_msg("Porta aberta. Troco: R$ %d,%02d", credito / 100, credito % 100);
                 else vm_msg("Porta aberta. Retire o produto");

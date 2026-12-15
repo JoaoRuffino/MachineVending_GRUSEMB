@@ -30,11 +30,12 @@ static QueueHandle_t fila;
 static adc_oneshot_unit_handle_t adc;
 static nvs_handle_t nvs;
 static esp_lcd_panel_handle_t oled;
+static bool oled_ok = false;                 /* false: display não respondeu */
 static uint8_t fb[128 * 8];                 /* imagem do OLED: 8 linhas x 128 colunas */
 static char mensagem[43];                   /* última mensagem (2 linhas do OLED)     */
 static int progresso = -1;                  /* barra da mola: 0..100 (-1 = oculta)    */
-static int temperatura = -1, umidade = -1;
-static bool refrigerando = false;
+int temperatura = -1, umidade = -1;         /* globais: rede.c também usa */
+bool refrigerando = false;
 static int64_t ultimo_bt[2];
 
 /* ============================================================== Configuração */
@@ -98,6 +99,11 @@ static void iniciar_oled(void)
     i2c_master_bus_handle_t bus;
     i2c_new_master_bus(&bus_cfg, &bus);
 
+    if (i2c_master_probe(bus, 0x3C, 50) != ESP_OK) {   /* display responde no 0x3C? */
+        printf("[OLED] Display nao encontrado: seguindo so com o serial\n");
+        return;
+    }
+
     esp_lcd_panel_io_i2c_config_t io_cfg = {
         .dev_addr = 0x3C,
         .scl_speed_hz = 400000,
@@ -116,11 +122,15 @@ static void iniciar_oled(void)
     esp_lcd_panel_reset(oled);
     esp_lcd_panel_init(oled);
     esp_lcd_panel_disp_on_off(oled, true);
+    oled_ok = true;
 }
 
 void vm_init(void)
 {
-    /* GPIOs */
+    /* GPIOs. Os LEDs começam em nível alto (apagados) para não acenderem no boot */
+    gpio_set_level(LED_VERMELHO_GPIO, 1);
+    gpio_set_level(LED_AMARELO_GPIO, 1);
+    gpio_set_level(LED_VERDE_GPIO, 1);
     configurar_pino(LED_VERMELHO_GPIO, GPIO_MODE_OUTPUT, GPIO_INTR_DISABLE);
     configurar_pino(LED_AMARELO_GPIO,  GPIO_MODE_OUTPUT, GPIO_INTR_DISABLE);
     configurar_pino(LED_VERDE_GPIO,    GPIO_MODE_OUTPUT, GPIO_INTR_DISABLE);
@@ -270,7 +280,9 @@ void vm_clima(void)
     if (ok && d[4] == (uint8_t)(d[0] + d[1] + d[2] + d[3])) {
         umidade = d[0];
         temperatura = d[2];
-        refrigerando = temperatura > SETPOINT_C;
+        /* Histerese: entre 24 e 26 °C o relé mantém o estado (não fica estalando) */
+        if (temperatura > SETPOINT_C + HISTERESE_C) refrigerando = true;
+        else if (temperatura < SETPOINT_C - HISTERESE_C) refrigerando = false;
     } else {
         temperatura = -1;                        /* falha: desliga o relé */
         refrigerando = false;
@@ -374,5 +386,5 @@ void vm_tela(int sel, int credito, vm_estado_t estado)
     else snprintf(s, sizeof(s), "%dC %d%% %s", temperatura, umidade, refrigerando ? "FRIO ON" : "");
     escrever(7, s);
 
-    esp_lcd_panel_draw_bitmap(oled, 0, 0, 128, 64, fb);
+    if (oled_ok) esp_lcd_panel_draw_bitmap(oled, 0, 0, 128, 64, fb);
 }

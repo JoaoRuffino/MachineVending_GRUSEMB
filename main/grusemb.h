@@ -36,7 +36,13 @@
 #define TEMPO_RETIRADA_MS  5000          /* porta aberta                    */
 #define DUTY_MOTOR         80            /* % do PWM no MOSFET              */
 #define SETPOINT_C         25            /* termostato da refrigeração      */
+#define HISTERESE_C        1             /* liga acima de 26, desliga abaixo de 24 */
 #define DEBOUNCE_US        200000
+
+/* ------------------------------------------------- Wi-Fi e MQTT (rede.c) ---- */
+#define WIFI_SSID          "NOME_DA_REDE"                 /* rede de 2,4 GHz, WPA2 */
+#define WIFI_SENHA         "SENHA_DA_REDE"
+#define MQTT_BROKER        "mqtt://192.168.0.10:1883"     /* IP do PC com o Node-RED */
 
 /* -------------------------------------------------------------- Tipos ---- */
 typedef enum { ST_AGUARDANDO, ST_CREDITO, ST_LIBERANDO, ST_RETIRADA, ST_MANUTENCAO } vm_estado_t;
@@ -56,6 +62,8 @@ typedef struct {
 } produto_t;
 
 extern produto_t produtos[NUM_PRODUTOS];
+extern int  temperatura, umidade;          /* última leitura do DHT11 (-1 = falha) */
+extern bool refrigerando;                  /* relé da refrigeração ligado?        */
 
 /* ----------------------------------------------------------- Funções ---- */
 void vm_init(void);                                    /* hardware, NVS, ISR e tarefa do potenciômetro */
@@ -67,5 +75,10 @@ void vm_leds(vm_estado_t estado);
 void vm_som(vm_som_t som);
 void vm_msg(const char *fmt, ...);                     /* mensagem no serial e no OLED */
 void vm_tela(int sel, int credito, vm_estado_t estado);/* redesenha o OLED */
+
+/* rede.c */
+void vm_rede_init(void);                               /* Wi-Fi + cliente MQTT */
+void vm_publicar_status(int sel, int credito, vm_estado_t estado);
+void vm_publicar_venda(int sel);
 
 #endif
