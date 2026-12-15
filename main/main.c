@@ -11,13 +11,13 @@
 #include "freertos/task.h"
 #include "grusemb.h"
 
-#define AGORA_MS()  (xTaskGetTickCount() * portTICK_PERIOD_MS)
+#define AGORA_MS()  (xTaskGetTickCount() * portTICK_PERIOD_MS) //a quantos ms a placa está ligada.
 
 void app_main(void)
 {
     vm_estado_t estado = ST_AGUARDANDO;
     vm_evento_t ev;
-    int sel = 0, credito = 0;
+    int sel = 0, credito = 0;  //sel => produto escolhido pelo potenciometro e credito o dinheiro inserido
     uint32_t ultimo_uso = 0, inicio_retirada = 0, ultimo_clima = 0;
 
     vm_init();

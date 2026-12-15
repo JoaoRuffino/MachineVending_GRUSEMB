@@ -313,16 +313,69 @@ static const uint8_t FONTE[96][5] = {
     {0x00,0x41,0x36,0x08,0x00}, {0x08,0x04,0x08,0x10,0x08}, {0x00,0x06,0x09,0x09,0x06}, /* } ~ ° */
 };
 
-/* Escreve texto na linha (0 a 7) do OLED; cada caractere tem 6x8 pixels */
-static void escrever(int linha, const char *s)
+/* ---------------------------------------------------- Desenho no framebuffer */
+#define LARGURA        128
+#define ALTURA         64
+#define TEMPO_AVISO_US 2500000         /* quanto tempo um aviso fica na tela */
+#define GRADE_Y        12              /* grade 3x3: topo                    */
+#define GRADE_W        21              /* largura de cada célula             */
+#define GRADE_H        14              /* altura de cada célula              */
+#define PAINEL_X       68              /* início do painel de informações    */
+#define GRAU           "\x7f"          /* código 0x7F da fonte = símbolo °   */
+
+static int64_t aviso_ate = 0;          /* até quando a mensagem aparece em moldura */
+
+static void fb_pixel(int x, int y, bool aceso)
 {
-    for (int x = 0; *s && x <= 128 - 6; s++, x += 6) {
+    if (x < 0 || x >= LARGURA || y < 0 || y >= ALTURA) return;
+    uint8_t *b = &fb[(y / 8) * LARGURA + x];
+    uint8_t m = 1 << (y % 8);
+    if (aceso) *b |= m; else *b &= ~m;
+}
+
+static void fb_caixa(int x, int y, int w, int h, bool aceso)
+{
+    for (int i = 0; i < w; i++)
+        for (int j = 0; j < h; j++) fb_pixel(x + i, y + j, aceso);
+}
+
+static void fb_moldura(int x, int y, int w, int h)
+{
+    for (int i = 0; i < w; i++) { fb_pixel(x + i, y, true); fb_pixel(x + i, y + h - 1, true); }
+    for (int j = 0; j < h; j++) { fb_pixel(x, y + j, true); fb_pixel(x + w - 1, y + j, true); }
+}
+
+/* Escreve até n caracteres; cada um ocupa 6x8 pixels vezes a escala */
+static void fb_texto_n(int x, int y, const char *s, int n, int esc, bool invertido)
+{
+    for (; *s && n > 0; s++, n--, x += 6 * esc) {
         unsigned char c = *s;
-        if (c < 0x20 || c > 0x7F) c = '?';
-        memcpy(&fb[linha * 128 + x], FONTE[c - 0x20], 5);
+        const uint8_t *g = FONTE[(c < 0x20 || c > 0x7F) ? '?' - 0x20 : c - 0x20];
+        for (int col = 0; col < 6; col++)
+            for (int lin = 0; lin < 8; lin++) {
+                bool on = col < 5 && ((g[col] >> lin) & 1);
+                if (!on && !invertido) continue;
+                fb_caixa(x + col * esc, y + lin * esc, esc, esc, on != invertido);
+            }
     }
 }
 
+static void fb_texto(int x, int y, const char *s, int esc, bool invertido)
+{
+    fb_texto_n(x, y, s, strlen(s), esc, invertido);
+}
+
+static void fb_centro_n(int y, const char *s, int n, int esc)
+{
+    fb_texto_n((LARGURA - n * 6 * esc) / 2, y, s, n, esc, false);
+}
+
+static void fb_centro(int y, const char *s, int esc)
+{
+    fb_centro_n(y, s, strlen(s), esc);
+}
+
+/* Mensagem no serial e, por 2,5 s, em uma moldura no OLED */
 void vm_msg(const char *fmt, ...)
 {
     va_list args;
@@ -330,48 +383,92 @@ void vm_msg(const char *fmt, ...)
     vsnprintf(mensagem, sizeof(mensagem), fmt, args);
     va_end(args);
     printf(">> %s\n", mensagem);
+    aviso_ate = esp_timer_get_time() + TEMPO_AVISO_US;
+}
+
+/* Aviso em moldura: até 2 linhas de 21 caracteres, quebrando no espaço */
+static void desenhar_aviso(void)
+{
+    int n = strlen(mensagem);
+    fb_moldura(0, 14, LARGURA, 36);
+    if (n <= 21) {
+        fb_centro(27, mensagem, 1);
+        return;
+    }
+    int corte = 21;
+    while (corte > 0 && mensagem[corte] != ' ') corte--;
+    if (corte == 0) corte = 21;                    /* palavra sem espaço: corta seco */
+    const char *resto = mensagem + corte;
+    while (*resto == ' ') resto++;
+    fb_centro_n(20, mensagem, corte, 1);
+    fb_centro_n(34, resto, strlen(resto) > 21 ? 21 : strlen(resto), 1);
 }
 
 void vm_tela(int sel, int credito, vm_estado_t estado)
 {
-    char s[44];
+    char s[32];
     produto_t p = produtos[sel];
+    bool manut = estado == ST_MANUTENCAO;
     memset(fb, 0, sizeof(fb));
 
-    /* Linha 0: produto selecionado */
-    snprintf(s, sizeof(s), "%c%d %s", 'A' + sel / 3, sel % 3 + 1, p.nome);
-    escrever(0, s);
+    /* Cabeçalho invertido: código e nome do produto selecionado */
+    fb_caixa(0, 0, LARGURA, 10, true);
+    snprintf(s, sizeof(s), manut ? "MANUT %c%d %s" : "%c%d %s", 'A' + sel / 3, sel % 3 + 1, p.nome);
+    fb_texto(2, 1, s, 1, true);
 
-    /* Linhas 1 a 3: grade 3x3 ([B2] = selecionado, -- = esgotado) + dados */
-    for (int l = 0; l < 3; l++) {
-        char g[3][5];
-        for (int c = 0; c < 3; c++) {
-            int k = l * 3 + c;
-            char cod[3] = { 'A' + l, '1' + c, 0 };
-            if (produtos[k].estoque == 0) strcpy(cod, "--");
-            snprintf(g[c], sizeof(g[c]), k == sel ? "[%s]" : " %s ", cod);
-        }
-        if (l == 0)      snprintf(s, sizeof(s), "%s%s%s R$%d,%02d", g[0], g[1], g[2], p.preco / 100, p.preco % 100);
-        else if (l == 1) snprintf(s, sizeof(s), "%s%s%s Est %d", g[0], g[1], g[2], p.estoque);
-        else             snprintf(s, sizeof(s), "%s%s%s Cr %d,%02d", g[0], g[1], g[2], credito / 100, credito % 100);
-        escrever(l + 1, s);
-    }
-
-    /* Linhas 5 e 6: barra da entrega ou mensagem */
     if (estado == ST_LIBERANDO && progresso >= 0) {
-        escrever(5, "LIBERANDO...");
-        char barra[22] = "[...................]";
-        for (int i = 0; i < progresso * 19 / 100; i++) barra[i + 1] = '#';
-        escrever(6, barra);
+        /* Barra de carregamento: moldura de 120x10 e preenchimento proporcional */
+        fb_centro(13, "LIBERANDO", 2);
+        fb_moldura(4, 32, 120, 10);
+        fb_caixa(6, 34, 116 * progresso / 100, 6, true);
+        snprintf(s, sizeof(s), "Entregando %d%%", progresso);
+        fb_centro(45, s, 1);
+    } else if (esp_timer_get_time() < aviso_ate) {
+        desenhar_aviso();
+    } else if (estado == ST_RETIRADA) {
+        fb_centro(16, "RETIRE", 2);
+        fb_centro(38, "o seu produto", 1);
     } else {
-        escrever(5, mensagem);
-        if (strlen(mensagem) > 21) escrever(6, mensagem + 21);
+        /* Grade 3x3 à esquerda: produto selecionado invertido, esgotado riscado */
+        for (int k = 0; k < NUM_PRODUTOS; k++) {
+            char cod[3] = { 'A' + k / 3, '1' + k % 3, 0 };
+            int x = (k % 3) * GRADE_W, y = GRADE_Y + (k / 3) * GRADE_H;
+            bool marcado = k == sel;
+            fb_moldura(x, y, GRADE_W + 1, GRADE_H + 1);
+            if (marcado) fb_caixa(x + 1, y + 1, GRADE_W - 1, GRADE_H - 1, true);
+            fb_texto(x + (GRADE_W - 11) / 2 + 1, y + 4, cod, 1, marcado);
+            if (produtos[k].estoque == 0)                    /* risco = esgotado */
+                for (int d = 3; d < GRADE_W - 2; d++) fb_pixel(x + d, y + 7, !marcado);
+        }
+
+        /* Painel à direita: dados do produto selecionado */
+        snprintf(s, sizeof(s), "R$ %d,%02d", p.preco / 100, p.preco % 100);
+        fb_texto(PAINEL_X, 12, s, 1, false);
+        if (p.estoque == 0) {
+            fb_texto(PAINEL_X, 21, "ESGOTADO", 1, false);
+        } else {
+            snprintf(s, sizeof(s), "Est %d/%d", p.estoque, ESTOQUE_MAX);
+            fb_texto(PAINEL_X, 21, s, 1, false);
+        }
+        if (manut) {
+            fb_texto(PAINEL_X, 33, "BT1 +1 un", 1, false);
+            fb_texto(PAINEL_X, 42, "BT2 +0,50", 1, false);
+        } else {
+            snprintf(s, sizeof(s), "Cred %d,%02d", credito / 100, credito % 100);
+            fb_texto(PAINEL_X, 33, s, 1, false);
+            bool pode = credito >= p.preco && p.estoque > 0;
+            fb_texto(PAINEL_X, 42, pode ? "BT2:compra" : "BT1:moeda", 1, false);
+        }
     }
 
-    /* Linha 7: temperatura */
-    if (temperatura < 0) snprintf(s, sizeof(s), "DHT11: sem leitura");
-    else snprintf(s, sizeof(s), "%dC %d%% %s", temperatura, umidade, refrigerando ? "FRIO ON" : "");
-    escrever(7, s);
+    /* Rodapé: clima e refrigeração */
+    if (temperatura < 0) {
+        fb_texto(0, 56, "Sensor DHT11: FALHA", 1, false);
+    } else {
+        snprintf(s, sizeof(s), "%d" GRAU "C  %d%%%s", temperatura, umidade,
+                 refrigerando ? "  FRIO ON" : "");
+        fb_texto(0, 56, s, 1, false);
+    }
 
-    if (oled_ok) esp_lcd_panel_draw_bitmap(oled, 0, 0, 128, 64, fb);
+    if (oled_ok) esp_lcd_panel_draw_bitmap(oled, 0, 0, LARGURA, ALTURA, fb);
 }
