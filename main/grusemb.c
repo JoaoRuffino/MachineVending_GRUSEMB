@@ -120,6 +120,7 @@ static void iniciar_oled(void)
     esp_lcd_new_panel_ssd1306(io, &painel_cfg, &oled);
     esp_lcd_panel_reset(oled);
     esp_lcd_panel_init(oled);
+    esp_lcd_panel_mirror(oled, true, true);      /* gira a imagem 180° (display de ponta-cabeça) */
     esp_lcd_panel_disp_on_off(oled, true);
     oled_ok = true;
 }
