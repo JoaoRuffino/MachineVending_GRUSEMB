@@ -13,7 +13,6 @@
 #include "esp_timer.h"
 #include "esp_rom_sys.h"
 #include "esp_adc/adc_oneshot.h"
-#include "driver/ledc.h"
 #include "driver/i2c_master.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
@@ -33,7 +32,7 @@ static esp_lcd_panel_handle_t oled;
 static bool oled_ok = false;                 /* false: display não respondeu */
 static uint8_t fb[128 * 8];                 /* imagem do OLED: 8 linhas x 128 colunas */
 static char mensagem[43];                   /* última mensagem (2 linhas do OLED)     */
-static int progresso = -1;                  /* barra da mola: 0..100 (-1 = oculta)    */
+static int progresso = -1;                  /* barra da entrega: 0..100 (-1 = oculta) */
 int temperatura = -1, umidade = -1;         /* globais: rede.c também usa */
 bool refrigerando = false;
 static int64_t ultimo_bt[2];
@@ -142,15 +141,6 @@ void vm_init(void)
     configurar_pino(DHT_GPIO, GPIO_MODE_INPUT_OUTPUT_OD, GPIO_INTR_DISABLE);
     gpio_set_level(DHT_GPIO, 1);
 
-    /* PWM do MOSFET (200 Hz) */
-    ledc_timer_config_t timer = { .speed_mode = LEDC_LOW_SPEED_MODE, .timer_num = LEDC_TIMER_0,
-                                  .duty_resolution = LEDC_TIMER_10_BIT, .freq_hz = 200,
-                                  .clk_cfg = LEDC_AUTO_CLK };
-    ledc_timer_config(&timer);
-    ledc_channel_config_t canal = { .gpio_num = MOSFET_GPIO, .speed_mode = LEDC_LOW_SPEED_MODE,
-                                    .channel = LEDC_CHANNEL_0, .timer_sel = LEDC_TIMER_0, .duty = 0 };
-    ledc_channel_config(&canal);
-
     /* ADC do potenciômetro */
     adc_oneshot_unit_init_cfg_t unidade = { .unit_id = ADC_UNIT_1 };
     adc_oneshot_new_unit(&unidade, &adc);
@@ -235,17 +225,14 @@ void vm_som(vm_som_t som)
     }
 }
 
+/* Entrega simulada: só a barra de progresso no OLED (sem motor) */
 void vm_liberar_produto(int sel, int credito)
 {
-    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, DUTY_MOTOR * 1023 / 100);
-    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
-    for (int t = 0; t <= TEMPO_MOTOR_MS; t += 100) {  /* barra a cada 100 ms */
-        progresso = t * 100 / TEMPO_MOTOR_MS;
+    for (int t = 0; t <= TEMPO_LIBERACAO_MS; t += 100) {  /* barra a cada 100 ms */
+        progresso = t * 100 / TEMPO_LIBERACAO_MS;
         vm_tela(sel, credito, ST_LIBERANDO);
         vTaskDelay(pdMS_TO_TICKS(100));
     }
-    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 0);
-    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
     progresso = -1;
 }
 
@@ -370,7 +357,7 @@ void vm_tela(int sel, int credito, vm_estado_t estado)
         escrever(l + 1, s);
     }
 
-    /* Linhas 5 e 6: barra da mola ou mensagem */
+    /* Linhas 5 e 6: barra da entrega ou mensagem */
     if (estado == ST_LIBERANDO && progresso >= 0) {
         escrever(5, "LIBERANDO...");
         char barra[22] = "[...................]";
