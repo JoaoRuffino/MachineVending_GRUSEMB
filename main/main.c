@@ -1,11 +1,3 @@
-/* ==========================================================================
- * main.c - MachineVending_GRUSEMB
- * Máquina de estados da máquina de vendas (ESP-IDF + FreeRTOS)
- *
- *   AGUARDANDO --BT1--> CREDITO --BT2--> LIBERANDO --> RETIRADA --5 s--> AGUARDANDO
- *   CREDITO --30 s sem uso--> AGUARDANDO (devolve o crédito)
- *   SW2 ligada -> MANUTENCAO (BT1 repõe 1 unidade, BT2 aumenta o preço)
- * ========================================================================== */
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"

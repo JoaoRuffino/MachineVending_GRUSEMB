@@ -1,6 +1,3 @@
-/* ==========================================================================
- * grusemb.c - Funções da máquina de vendas (GRUSEMB)
- * ========================================================================== */
 #include "grusemb.h"
 
 #include <stdio.h>   // printf
@@ -146,8 +143,8 @@ void vm_init(void)
     gpio_set_level(DHT_GPIO, 1); //fio solto = repouso
 
     // ADC do potenciometro
-    adc_oneshot_unit_init_cfg_t unidade = { .unit_id = ADC_UNIT_1 };
-    adc_oneshot_new_unit(&unidade, &adc);
+    adc_oneshot_unit_init_cfg_t unidade = { .unit_id = ADC_UNIT_1 }; //adc 1
+    adc_oneshot_new_unit(&unidade, &adc); // cria o conversor
     adc_oneshot_chan_cfg_t ch = { .bitwidth = ADC_BITWIDTH_12, .atten = ADC_ATTEN_DB_12 }; //12 bits = 0 a 4095, atenuacao pra ler ate ~3,3V
     adc_oneshot_config_channel(adc, POT_ADC_CH, &ch);
 
@@ -167,6 +164,7 @@ void vm_init(void)
 
     // fila de eventos, interrupcoes e tarefa
     fila = xQueueCreate(10, sizeof(vm_evento_t)); //cabem 10 eventos
+    
     gpio_install_isr_service(0); //liga o servico de interrupcao dos pinos
     gpio_isr_handler_add(BT1_GPIO, isr_botao, (void *)0); //mesma funcao pros 2 botoes, o numero diz qual
     gpio_isr_handler_add(BT2_GPIO, isr_botao, (void *)1);

@@ -1,10 +1,6 @@
 #ifndef grusemb_h
 #define grusemb_h
 
-/* ==========================================================================
- * grusemb.h - Máquina de vendas (vending machine) - Projeto Final GRUSEMB
- * Pinos, constantes, tipos e assinaturas das funções.
- * ========================================================================== */
 #include <stdint.h>
 #include <stdbool.h>
 #include "driver/gpio.h"
@@ -38,9 +34,9 @@
 #define DEBOUNCE_US        200000
 
 // Wifi e MQTT
-#define WIFI_SSID          "NOME_DA_REDE"                 
-#define WIFI_SENHA         "SENHA_DA_REDE"
-#define MQTT_BROKER        "mqtt://192.168.0.10:1883"     // IP do PC com nodered
+#define WIFI_SSID          "S25 FE de João"                 
+#define WIFI_SENHA         "abelha123"
+#define MQTT_BROKER        "mqtt://10.181.159.46:1883"     // IP do PC com nodered
 
 // tipos
 typedef enum { ST_AGUARDANDO, ST_CREDITO, ST_LIBERANDO, ST_RETIRADA, ST_MANUTENCAO } vm_estado_t; // os 5 estados da maquina no geral
