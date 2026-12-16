@@ -33,6 +33,20 @@
 #define HISTERESE_C        1             // a ideia é que ligue acima de 26, desligue abaixo de 24
 #define DEBOUNCE_US        200000
 
+// Tasks do FreeRTOS: core, prioridade (maior numero = mais importante) e pilha
+// core 0 (PRO_CPU): so rede -> wifi, tcp/ip e mqtt do esp-idf + a task_rede
+// core 1 (APP_CPU): a maquina de vendas -> botoes, potenciometro e maquina de estados
+#define CORE_REDE          0
+#define CORE_APP           1
+#define PRIO_BOTOES        5             // a mais alta: um clique nunca pode esperar
+#define PRIO_POT           3             // potenciometro e chave SW2 (leitura a cada 100 ms)
+#define PRIO_MAQUINA       2             // maquina de estados, tela e sons
+#define PRIO_REDE          2             // monta e publica os JSON no mqtt
+#define PILHA_BOTOES       2048
+#define PILHA_POT          2048
+#define PILHA_MAQUINA      4096          // maior: printf, vsnprintf e desenho da tela
+#define PILHA_REDE         4096          // maior: monta o JSON e chama o wifi/mqtt
+
 // Wifi e MQTT
 #define WIFI_SSID          "S25 FE de João"                 
 #define WIFI_SENHA         "abelha123"
@@ -58,24 +72,10 @@ typedef struct {
 } produto_t;
 
 //variaveis compartilhadas
-extern produto_t produtos[NUM_PRODUTOS];
-extern int  temperatura, umidade; //última leitura do DHT11 (-1 = falha)
-extern bool refrigerando;         //relé da refrigeração ligado?
+extern produto_t produtos[NUM_PRODUTOS]; //definido no grusemb.c
 
-//prototipos
-void vm_init(void);
-bool vm_ler_evento(vm_evento_t *ev, int timeout_ms);
-void vm_salvar(void);
-void vm_liberar_produto(int sel, int credito);
-void vm_clima(void);
-void vm_leds(vm_estado_t estado);
-void vm_som(vm_som_t som);
-void vm_msg(const char *fmt, ...);
-void vm_tela(int sel, int credito, vm_estado_t estado);
-
-/* rede.c */
-void vm_rede_init(void);
-void vm_publicar_status(int sel, int credito, vm_estado_t estado);
-void vm_publicar_venda(int sel);
+//funcoes gerais (grusemb.c)
+void vm_init(void); //configura todo o hardware (chama o init de cada modulo)
+void vm_configurar_pino(gpio_num_t pino, gpio_mode_t modo, gpio_int_type_t intr); //ajuda a configurar 1 pino
 
 #endif

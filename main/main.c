@@ -2,18 +2,24 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "grusemb.h"
+#include "memoria.h"
+#include "entradas.h"
+#include "saidas.h"
+#include "clima.h"
+#include "display.h"
+#include "rede.h"
 
 #define AGORA_MS()  (xTaskGetTickCount() * portTICK_PERIOD_MS) //a quantos ms a placa está ligada.
 
-void app_main(void)
+// maquina de estados: roda presa no core 1, separada da rede (core 0)
+static void task_maquina(void *arg)
 {
     vm_estado_t estado = ST_AGUARDANDO;
     vm_evento_t ev;
     int sel = 0, credito = 0;  //sel => produto escolhido pelo potenciometro e credito o dinheiro inserido
     uint32_t ultimo_uso = 0, inicio_retirada = 0, ultimo_clima = 0;  //tempo em que algo aconteceu
 
-    vm_init();
-    vm_rede_init();
+    vm_init(); //configura o hardware daqui (core 1): as interrupcoes dos botoes ficam no core 1
     vm_msg("Insira uma moeda");
 
     while (1) {
@@ -135,4 +141,13 @@ void app_main(void)
         vm_leds(estado); //acende o led pelo estado
         vm_tela(sel, credito, estado);
     }
+}
+
+// app_main so prepara a memoria e cria as tasks principais, depois termina
+void app_main(void)
+{
+    vm_memoria_init(); //NVS primeiro: o wifi tambem precisa dela
+    vm_rede_init();    //task_rede no core 0 (wifi + mqtt)
+    // parametros: funcao, nome, pilha, parametro, prioridade, handle, core
+    xTaskCreatePinnedToCore(task_maquina, "task_maquina", PILHA_MAQUINA, NULL, PRIO_MAQUINA, NULL, CORE_APP);
 }

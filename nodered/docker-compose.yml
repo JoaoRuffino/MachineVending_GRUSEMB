@@ -1,0 +1,17 @@
+# Node-RED da máquina de vendas (GRUSEMB)
+#   Subir:   docker compose up -d --build
+#   Editor:  http://localhost:1880
+#   Painel:  http://localhost:1880/dashboard
+#   O broker MQTT (Aedes) roda dentro do Node-RED, na porta 1883.
+services:
+  node-red:
+    build: .
+    container_name: grusemb-nodered
+    ports:
+      - "1880:1880"   # editor e painel do Node-RED
+      - "1883:1883"   # broker MQTT: o ESP32 conecta aqui (IP do PC)
+    volumes:
+      - ./data:/data  # fluxos e configuração ficam nesta pasta
+    environment:
+      - TZ=America/Sao_Paulo
+    restart: unless-stopped
